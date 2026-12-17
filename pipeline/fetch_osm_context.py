@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 from .geospatial_runtime import ensure_modules
 from .io import read_json, write_json
+
+OVERPASS_USER_AGENT = "paper-to-power/0.2 (+https://github.com/FaizKrisnadi/paper-to-power)"
+REQUEST_TIMEOUT_SECONDS = 120
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT_REGISTRY_PATH = ROOT / "data" / "processed" / "project_registry.json"
@@ -67,9 +73,17 @@ out geom;
 """.strip()
 
 
-def fetch_project_context(project: dict[str, Any]) -> dict[str, Any]:
-    import requests
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    part_path = path.with_name(f"{path.name}.part")
+    try:
+        write_json(part_path, payload)
+        os.replace(part_path, path)
+    except Exception:
+        part_path.unlink(missing_ok=True)
+        raise
 
+
+def fetch_project_context(project: dict[str, Any]) -> dict[str, Any]:
     project_id = str(project.get("projectId") or "")
     latitude = project.get("latitude")
     longitude = project.get("longitude")
@@ -79,7 +93,12 @@ def fetch_project_context(project: dict[str, Any]) -> dict[str, Any]:
     RAW_CONTEXT_DIR.mkdir(parents=True, exist_ok=True)
     cache_path = RAW_CONTEXT_DIR / f"{project_id}.json"
     if cache_path.exists():
-        return read_json(cache_path)
+        try:
+            cached = read_json(cache_path)
+            if isinstance(cached, dict):
+                return cached
+        except (json.JSONDecodeError, OSError):
+            cache_path.unlink(missing_ok=True)
 
     query_profiles = [
         build_query(float(latitude), float(longitude), DISTANCE_METERS, include_landuse=True),
@@ -87,17 +106,27 @@ def fetch_project_context(project: dict[str, Any]) -> dict[str, Any]:
     ]
     last_error: Exception | None = None
     for query in query_profiles:
+        encoded = urllib.parse.urlencode({"data": query}).encode("utf-8")
         for endpoint in OVERPASS_ENDPOINTS:
             for attempt in range(3):
                 try:
-                    response = requests.post(
+                    request = urllib.request.Request(
                         endpoint,
-                        data={"data": query},
-                        timeout=120,
+                        data=encoded,
+                        headers={
+                            "User-Agent": OVERPASS_USER_AGENT,
+                            "Content-Type": "application/x-www-form-urlencoded",
+                        },
+                        method="POST",
                     )
-                    response.raise_for_status()
-                    payload = response.json()
-                    write_json(cache_path, payload)
+                    with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                        status = getattr(response, "status", 200)
+                        if status >= 400:
+                            raise RuntimeError(f"Overpass HTTP {status} from {endpoint}")
+                        payload = json.loads(response.read().decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("Overpass response must be a JSON object")
+                    _write_json_atomic(cache_path, payload)
                     time.sleep(1.0)
                     return payload
                 except Exception as exc:  # noqa: BLE001
@@ -269,7 +298,7 @@ def compile_cached_context_layers(
 
 def main() -> None:
     ensure_modules(
-        ["geopandas", "pyarrow", "shapely", "requests"],
+        ["geopandas", "pyarrow", "shapely"],
         module_name="pipeline.fetch_osm_context",
     )
 

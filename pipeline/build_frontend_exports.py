@@ -1,9 +1,11 @@
 """Export one evidence contract for the app, downloads and release manifest."""
 from __future__ import annotations
+from collections import defaultdict
 import csv
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 from .evidence import COVERED_COUNTRIES, METHOD_VERSION, OBSERVATION_CUTOFF, summarize
@@ -17,12 +19,18 @@ GENERATED_TS=ROOT/'src/data/generated.ts'
 INPUTS=['data/manual/gipt_reconciliation.json','data/raw/gem/gipt-sea-map-2026-09.csv','data/raw/gem/gipt-sea-map-2026-09.provenance.json','data/manual/gipt_crosswalk.json','data/manual/registry_baseline.json','data/raw/grw/solar_sea_2024q2_v1.geojson','data/raw/grw/wind_sea_2024q2_v1.geojson','data/processed/project_registry.json','data/processed/observed_assets.json','data/processed/project_asset_matches.json',
         'data/processed/match_candidates.json','data/manual/registry_reviews.json','data/manual/match_reviews.json','data/processed/geospatial/site_context_features.json','data/manual/pilot_reference_features.geojson','data/manual/pilot_studies.json']
 
+CSV_FORMULA_PREFIX_RE = re.compile(r'^(?:[\t\r]|\s*[=+@-])')
+
+
 def digest(path: Path) -> str:return hashlib.sha256(path.read_bytes()).hexdigest()
 
 def build_payload() -> dict[str,Any]:
     registry=read_json(PROCESSED_DIR/'project_registry.json');projects=registry['records']
     assets=read_json(PROCESSED_DIR/'observed_assets.json')['records'];asset_by_id={a['siteId']:a for a in assets}
     matches=read_json(PROCESSED_DIR/'project_asset_matches.json')['matches']
+    matches_by_project: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for m in matches:
+        matches_by_project[m['projectId']].append(m)
     candidates=read_json(PROCESSED_DIR/'match_candidates.json')['candidates']
     labels=build_labels(projects,assets,matches,candidates)
     project_labels={l['projectId']:l for l in labels['projectLabels']}
@@ -31,7 +39,7 @@ def build_payload() -> dict[str,Any]:
     contexts_by_id={c['projectId']:c for c in context_rows if 'projectFingerprint' in c}
     rows=[]
     for p in projects:
-        ms=[m for m in matches if m['projectId']==p['projectId']]
+        ms=matches_by_project.get(p['projectId'],[])
         selected=[asset_by_id[m['siteId']] for m in ms]
         selected.sort(key=lambda a:a['siteId'])
         geometries=[a['geometry'] for a in selected if a.get('geometry')]
@@ -67,7 +75,6 @@ def build_payload() -> dict[str,Any]:
                           'approvedFootprintCount':s['approvedFootprintCount'],
                           'eligibleProjectCount':s['eligibleProjectCount'],
                           'notDetectedCount':s['notDetectedCount'],'notDetectedShare':s['notDetectedShare']})
-    review=read_json(ROOT/'data/manual/registry_reviews.json')
     meta={**summarize(rows),'releaseDate':'2026-10-07','duplicateAliasCount':registry['summary']['duplicateAliasCount'],
           'datasetVersion':'2026-10-07-stage-reconciled-v1','sourceRefreshStatus':'September 2026 GEM public map imported; independent reviews remain partial',
           'dataLicense':'Third-party terms apply; see DATA-LICENSE.md',
@@ -91,6 +98,8 @@ def compact_frontend(payload: dict) -> dict:
     """Factor repeated defaults out of the browser bundle; downloads keep full rows."""
     from collections import Counter
     rows=payload['registryMapProjects']; defaults={}
+    if not rows:
+        return {**payload,'registryDefaults':defaults,'registryMapProjects':[]}
     for key in sorted(set.intersection(*(set(r) for r in rows))):
         counts=Counter(json.dumps(r[key],sort_keys=True) for r in rows)
         value,count=counts.most_common(1)[0]
@@ -111,7 +120,7 @@ def csv_text(rows: list[dict]) -> str:
         values={k:p.get(k) for k in fields}
         for k,v in values.items():
             if isinstance(v,(list,dict)):values[k]=json.dumps(v,ensure_ascii=False)
-            elif isinstance(v,str) and v.startswith(('=','+','-','@')):values[k]="'"+v
+            elif isinstance(v,str) and CSV_FORMULA_PREFIX_RE.match(v):values[k]="'"+v
         writer.writerow(values)
     return out.getvalue()
 

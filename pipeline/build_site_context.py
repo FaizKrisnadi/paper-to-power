@@ -1,5 +1,6 @@
 """Describe cached infrastructure proximity without assigning connection or readiness."""
 from __future__ import annotations
+from collections import defaultdict
 from pathlib import Path
 from .io import read_json, write_json
 from .geo import haversine_km
@@ -10,9 +11,15 @@ OUTPUT=ROOT/'data/processed/geospatial/site_context_features.json'
 def build_context(projects: list[dict], layers: list[dict]) -> list[dict]:
     from shapely.geometry import Point, shape
     from shapely.ops import nearest_points
+    features_by_project: dict[str, list[dict]] = defaultdict(list)
+    for layer in layers:
+        for feature in layer.get('features', []):
+            project_id = feature.get('properties', {}).get('projectId')
+            if project_id is not None:
+                features_by_project[project_id].append(feature)
     records=[]
     for p in projects:
-        features=[f for layer in layers for f in layer.get('features',[]) if f.get('properties',{}).get('projectId')==p['projectId']]
+        features=features_by_project.get(p['projectId'],[])
         nearest=None
         for f in features:
             g=shape(f['geometry']);_,q=nearest_points(Point(p['longitude'],p['latitude']),g)

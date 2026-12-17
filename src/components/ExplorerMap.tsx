@@ -2,7 +2,7 @@ import { PROJECT_STAGE_COLORS, PROJECT_STAGE_LABELS } from '../lib/projectStages
 
 import { loadMapLibre } from '../lib/maplibre';
 import type * as GeoJSON from 'geojson';
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { GeoJSONGeometry, RegistryMapProject } from '../types/domain';
 import { applyCinematicMapTheme } from '../lib/mapTheme';
@@ -14,17 +14,11 @@ interface ExplorerMapProps {
 }
 
 const SELECTED_CONTEXT_SOURCE_ID = 'selected-project-context';
-const SELECTED_CONTEXT_FILL_LAYER_ID = 'selected-project-context-fill';
-const SELECTED_CONTEXT_OUTLINE_LAYER_ID = 'selected-project-context-outline';
 const SELECTED_CONTEXT_ASSET_FILL_LAYER_ID = 'selected-project-context-asset-fill';
 const SELECTED_CONTEXT_ASSET_OUTLINE_LAYER_ID = 'selected-project-context-asset-outline';
 const SELECTED_CONTEXT_ASSET_POINT_LAYER_ID = 'selected-project-context-asset-point';
-const SELECTED_CONTEXT_CROSSHAIR_LAYER_ID = 'selected-project-context-crosshair';
-const SELECTED_CONTEXT_AXIS_LAYER_ID = 'selected-project-context-axis';
-const SELECTED_CONTEXT_LEADER_LAYER_ID = 'selected-project-context-leader';
 const SELECTED_CONTEXT_POINT_HALO_LAYER_ID = 'selected-project-context-point-halo';
 const SELECTED_CONTEXT_POINT_CORE_LAYER_ID = 'selected-project-context-point-core';
-const SELECTED_CONTEXT_LABEL_LAYER_ID = 'selected-project-context-label';
 
 interface CameraSnapshot {
   center: [number, number];
@@ -136,6 +130,24 @@ function getProjectFocusPadding() {
   };
 }
 
+function buildProjectFeatures(projects: readonly RegistryMapProject[]) {
+  return projects.map((project) => ({
+    type: 'Feature' as const,
+    geometry: {
+      type: 'Point' as const,
+      coordinates: [project.longitude, project.latitude],
+    },
+    properties: {
+      id: project.projectId,
+      name: project.projectName,
+      tech: project.technology,
+      status: project.paperToPowerLabel,
+      color: PROJECT_STAGE_COLORS[project.projectStage],
+      claimed: project.claimedCapacityMw ?? 0,
+    },
+  }));
+}
+
 function buildSelectedProjectContext(project: RegistryMapProject | null) {
  if (!project) return {type:'FeatureCollection' as const,features:[]};
  const color=getStatusColor(project.observationStatus);
@@ -150,12 +162,19 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const projectsRef = useRef(projects);
+  const syncedProjectsRef = useRef<readonly RegistryMapProject[] | null>(null);
+  const onProjectSelectRef = useRef(onProjectSelect);
   const previousCameraRef = useRef<CameraSnapshot | null>(null);
   const previousSelectedProjectIdRef = useRef<string | null>(null);
+  const [mapLoaded, setMapLoaded] = useState(false);
 
   useEffect(() => {
     projectsRef.current = projects;
   }, [projects]);
+
+  useEffect(() => {
+    onProjectSelectRef.current = onProjectSelect;
+  }, [onProjectSelect]);
 
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
@@ -198,26 +217,14 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
       }
 
       createdMap.on('load', () => {
-        if (mapContainerRef.current) mapContainerRef.current.dataset.mapReady='true';
         if (cancelled) return;
+        if (mapContainerRef.current) mapContainerRef.current.dataset.mapReady='true';
 
         applyCinematicMapTheme(createdMap, 'explorer');
 
-        const features = projectsRef.current.map((project) => ({
-          type: 'Feature' as const,
-          geometry: {
-            type: 'Point' as const,
-            coordinates: [project.longitude, project.latitude],
-          },
-          properties: {
-            id: project.projectId,
-            name: project.projectName,
-            tech: project.technology,
-            status: project.paperToPowerLabel,
-            color: PROJECT_STAGE_COLORS[project.projectStage],
-            claimed: project.claimedCapacityMw ?? 0,
-          },
-        }));
+        const initialProjects = projectsRef.current;
+        syncedProjectsRef.current = initialProjects;
+        const features = buildProjectFeatures(initialProjects);
 
         createdMap.addSource('projects', {
           type: 'geojson',
@@ -276,30 +283,6 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
         createdMap.on('mouseleave','project-clusters',()=>{createdMap.getCanvas().style.cursor=''});
 
         createdMap.addLayer({
-          id: SELECTED_CONTEXT_FILL_LAYER_ID,
-          type: 'fill',
-          source: SELECTED_CONTEXT_SOURCE_ID,
-          filter: ['==', ['get', 'kind'], 'focus-area'],
-          paint: {
-            'fill-color': ['get', 'color'],
-            'fill-opacity': 0.08,
-          },
-        });
-
-        createdMap.addLayer({
-          id: SELECTED_CONTEXT_OUTLINE_LAYER_ID,
-          type: 'line',
-          source: SELECTED_CONTEXT_SOURCE_ID,
-          filter: ['==', ['get', 'kind'], 'focus-area'],
-          paint: {
-            'line-color': ['get', 'color'],
-            'line-width': 1.4,
-            'line-dasharray': [1.8, 1.4],
-            'line-opacity': 0.72,
-          },
-        });
-
-        createdMap.addLayer({
           id: SELECTED_CONTEXT_ASSET_FILL_LAYER_ID,
           type: 'fill',
           source: SELECTED_CONTEXT_SOURCE_ID,
@@ -337,44 +320,6 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
         });
 
         createdMap.addLayer({
-          id: SELECTED_CONTEXT_CROSSHAIR_LAYER_ID,
-          type: 'line',
-          source: SELECTED_CONTEXT_SOURCE_ID,
-          filter: ['==', ['get', 'kind'], 'crosshair'],
-          paint: {
-            'line-color': 'rgba(24, 35, 41, 0.66)',
-            'line-width': 1.2,
-            'line-dasharray': [1, 1.8],
-            'line-opacity': 0.72,
-          },
-        });
-
-        createdMap.addLayer({
-          id: SELECTED_CONTEXT_AXIS_LAYER_ID,
-          type: 'line',
-          source: SELECTED_CONTEXT_SOURCE_ID,
-          filter: ['==', ['get', 'kind'], 'wind-axis'],
-          paint: {
-            'line-color': ['get', 'color'],
-            'line-width': 1.3,
-            'line-opacity': 0.66,
-          },
-        });
-
-        createdMap.addLayer({
-          id: SELECTED_CONTEXT_LEADER_LAYER_ID,
-          type: 'line',
-          source: SELECTED_CONTEXT_SOURCE_ID,
-          filter: ['==', ['get', 'kind'], 'leader-line'],
-          paint: {
-            'line-color': 'rgba(36, 44, 49, 0.42)',
-            'line-width': 1,
-            'line-dasharray': [1.2, 1.8],
-            'line-opacity': 0.82,
-          },
-        });
-
-        createdMap.addLayer({
           id: SELECTED_CONTEXT_POINT_HALO_LAYER_ID,
           type: 'circle',
           source: SELECTED_CONTEXT_SOURCE_ID,
@@ -398,28 +343,6 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
             'circle-stroke-color': 'rgba(247, 242, 234, 0.96)',
             'circle-stroke-width': 1.6,
             'circle-opacity': 1,
-          },
-        });
-
-        createdMap.addLayer({
-          id: SELECTED_CONTEXT_LABEL_LAYER_ID,
-          type: 'symbol',
-          source: SELECTED_CONTEXT_SOURCE_ID,
-          filter: ['==', ['get', 'kind'], 'label-anchor'],
-          layout: {
-            'text-field': ['format', ['get', 'label'], { 'font-scale': 0.94 }, '\n', {}, ['get', 'region'], { 'font-scale': 0.72 }],
-            'text-font': ['Noto Sans Regular'],
-            'text-size': 11.5,
-            'text-offset': [0, 0],
-            'text-anchor': 'left',
-            'text-letter-spacing': 0.08,
-            'text-max-width': 18,
-          },
-          paint: {
-            'text-color': 'rgba(30, 37, 41, 0.94)',
-            'text-halo-color': 'rgba(248, 244, 236, 0.98)',
-            'text-halo-width': 1.6,
-            'text-halo-blur': 0.45,
           },
         });
 
@@ -453,17 +376,38 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
 
         createdMap.on('click', 'projects-layer', (event) => {
           if (!event.features || event.features.length === 0) return;
-          onProjectSelect(event.features[0].properties.id);
+          onProjectSelectRef.current(event.features[0].properties.id);
         });
 
         createdMap.on('click', (event) => {
           const featuresAtPoint = createdMap.queryRenderedFeatures(event.point, {
-            layers: ['projects-layer'],
+            layers: ['projects-layer', 'project-clusters'],
           });
           if (!featuresAtPoint.length) {
-            onProjectSelect(null);
+            onProjectSelectRef.current(null);
           }
         });
+
+        const updateClusterPoint = () => {
+          if (cancelled || !mapContainerRef.current) return;
+          const clusters = createdMap.queryRenderedFeatures({ layers: ['project-clusters'] });
+          const largest = clusters.reduce<(typeof clusters)[number] | null>((best, feature) => {
+            if (feature.geometry.type !== 'Point') return best;
+            const count = Number(feature.properties?.point_count ?? 0);
+            const bestCount = Number(best?.properties?.point_count ?? -1);
+            return count > bestCount ? feature : best;
+          }, null);
+          if (largest && largest.geometry.type === 'Point') {
+            const [lng, lat] = largest.geometry.coordinates as [number, number];
+            const projected = createdMap.project([lng, lat]);
+            mapContainerRef.current.dataset.clusterPoint = `${Math.round(projected.x)},${Math.round(projected.y)}`;
+          } else {
+            delete mapContainerRef.current.dataset.clusterPoint;
+          }
+        };
+        createdMap.on('idle', updateClusterPoint);
+
+        setMapLoaded(true);
 
         requestAnimationFrame(() => {
           syncMapSize();
@@ -485,51 +429,41 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
         mapInstance.remove();
       }
       mapRef.current = null;
+      syncedProjectsRef.current = null;
+      setMapLoaded(false);
     };
-  }, [onProjectSelect]);
+  }, []);
 
-  // Update data when projects change
+  // Update clustered project points only when the filtered projects array changes
   useEffect(() => {
-    if (!mapRef.current || !mapRef.current.isStyleLoaded()) return;
+    if (!mapLoaded || !mapRef.current) return;
+    if (syncedProjectsRef.current === projects) return;
+
+    const source = mapRef.current.getSource('projects') as GeoJSONSource | undefined;
+    if (!source) return;
+
+    syncedProjectsRef.current = projects;
+    source.setData({
+      type: 'FeatureCollection',
+      features: buildProjectFeatures(projects),
+    });
+  }, [projects, mapLoaded]);
+
+  // Sync selected project highlight geometry and camera transitions after style load
+  useEffect(() => {
+    if (!mapLoaded || !mapRef.current) return;
 
     const map = mapRef.current;
-    const source = map.getSource('projects') as GeoJSONSource | undefined;
     const selectedContextSource = map.getSource(SELECTED_CONTEXT_SOURCE_ID) as GeoJSONSource | undefined;
-    
-    if (source) {
-      const features = projects.map(p => ({
-        type: 'Feature' as const,
-        geometry: {
-          type: 'Point' as const,
-          coordinates: [p.longitude, p.latitude]
-        },
-        properties: {
-          id: p.projectId,
-          name: p.projectName,
-          tech: p.technology,
-          status: p.paperToPowerLabel,
-          color: PROJECT_STAGE_COLORS[p.projectStage],
-          claimed: p.claimedCapacityMw ?? 0,
-        }
-      }));
-
-      source.setData({
-        type: 'FeatureCollection',
-        features
-      });
-    }
+    const selected = selectedProjectId
+      ? projects.find((project) => project.projectId === selectedProjectId) ?? null
+      : null;
 
     if (selectedContextSource) {
-      const selected = selectedProjectId
-        ? projects.find((project) => project.projectId === selectedProjectId) ?? null
-        : null;
       selectedContextSource.setData(buildSelectedProjectContext(selected));
     }
 
     const previousSelectedProjectId = previousSelectedProjectIdRef.current;
-    const selected = selectedProjectId
-      ? projects.find((project) => project.projectId === selectedProjectId) ?? null
-      : null;
 
     if (selected && previousSelectedProjectId !== selected.projectId) {
       if (!previousSelectedProjectId) {
@@ -561,8 +495,8 @@ export function ExplorerMap({ projects, onProjectSelect, selectedProjectId }: Ex
       previousCameraRef.current = null;
     }
 
-    previousSelectedProjectIdRef.current = selectedProjectId;
-  }, [projects, selectedProjectId]);
+    previousSelectedProjectIdRef.current = selected ? selected.projectId : null;
+  }, [projects, selectedProjectId, mapLoaded]);
 
 
   return (

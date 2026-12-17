@@ -1,5 +1,6 @@
 """Generate candidate bundles; only explicit, reproducible reviews become published matches."""
 from __future__ import annotations
+from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -80,12 +81,26 @@ def asset_fingerprint(asset: dict) -> str:
     import hashlib,json
     return hashlib.sha256(json.dumps({k:asset.get(k) for k in ('siteId','countryCode','technology','geometry','observedFirstSeenQuarter','observedLatestQuarter')},sort_keys=True).encode()).hexdigest()
 
+def generate_candidates(projects: list[dict], assets: list[dict]) -> list[dict[str, Any]]:
+    assets_by_key: dict[tuple[Any, Any], list[dict]] = defaultdict(list)
+    for asset in assets:
+        assets_by_key[(asset.get('countryCode'), asset.get('technology'))].append(asset)
+    candidates: list[dict[str, Any]] = []
+    for project in projects:
+        for asset in assets_by_key.get((project.get('countryCode'), project.get('technology')), ()):
+            candidate = build_candidate(project, asset)
+            if candidate:
+                candidates.append(asdict(candidate))
+    candidates.sort(key=lambda c: (c['projectId'], c['distanceKm'], c['siteId']))
+    return candidates
+
+
 def build_labels(projects: list[dict], assets: list[dict], matches: list[dict], candidates: list[dict] | None=None) -> dict:
     candidates=candidates or [];labels=[]
-    from collections import defaultdict
     candidate_groups=defaultdict(list);match_groups=defaultdict(list)
     for c in candidates:candidate_groups[c['projectId']].append(c)
     for m in matches:match_groups[m['projectId']].append(m)
+    matched_site_ids={m['siteId'] for m in matches}
     for p in projects:
         selected=match_groups[p['projectId']]
         group=candidate_groups[p['projectId']]
@@ -96,16 +111,11 @@ def build_labels(projects: list[dict], assets: list[dict], matches: list[dict], 
     joined=[{**p,**l} for p,l in zip(projects,labels)]
     return {'summary':summarize(joined),'projectLabels':labels,
             'assetLabels':[{'siteId':a['siteId'],'countryCode':a['countryCode'],'technology':a['technology'],
-                            'paperToPowerLabel':'observed_footprint' if any(m['siteId']==a['siteId'] for m in matches) else 'observed_unmatched'} for a in assets]}
+                            'paperToPowerLabel':'observed_footprint' if a['siteId'] in matched_site_ids else 'observed_unmatched'} for a in assets]}
 
 def main():
     projects=load_records(PROJECT_REGISTRY_PATH,'records');assets=load_records(OBSERVED_ASSETS_PATH,'records')
-    candidates=[]
-    for p in projects:
-        for a in assets:
-            candidate=build_candidate(p,a)
-            if candidate:candidates.append(asdict(candidate))
-    candidates.sort(key=lambda c:(c['projectId'],c['distanceKm'],c['siteId']))
+    candidates=generate_candidates(projects,assets)
     reviews=read_json(REVIEW_PATH).get('reviews',[]) if REVIEW_PATH.exists() else []
     decision_by_key={(r['projectId'],r['siteId']):r['status'] for r in reviews}
     for c in candidates:c['reviewStatus']=decision_by_key.get((c['projectId'],c['siteId']),'pending')
