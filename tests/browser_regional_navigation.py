@@ -10,7 +10,7 @@ out=Path(os.environ.get('BROWSER_ARTIFACTS','work/design-v3/regional'))
 out.mkdir(parents=True,exist_ok=True)
 base=os.environ.get('PREVIEW_URL','http://127.0.0.1:4173').rstrip('/')
 with sync_playwright() as p:
-    browser=p.chromium.launch(headless=True,executable_path=os.environ.get('CHROME_PATH','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
+    browser=p.chromium.launch(headless=True,**({'executable_path':os.environ['CHROME_PATH']} if os.environ.get('CHROME_PATH') else {}))
     for width,height in [(1440,1000),(728,724),(390,844)]:
         page_size=10 if width<600 else 50
         page=browser.new_page(viewport={'width':width,'height':height})

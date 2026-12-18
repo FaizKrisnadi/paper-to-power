@@ -2,13 +2,14 @@
 import os,csv
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
-out=Path('work/phase-2-refresh/browser');out.mkdir(parents=True,exist_ok=True)
+out=Path(os.environ.get('BROWSER_ARTIFACTS','work/phase-2-refresh/browser'));out.mkdir(parents=True,exist_ok=True)
+base=os.environ.get('PREVIEW_URL','http://127.0.0.1:4173').rstrip('/')
 with sync_playwright() as p:
-    browser=p.chromium.launch(headless=True,executable_path=os.environ.get('CHROME_PATH','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
+    browser=p.chromium.launch(headless=True,**({'executable_path':os.environ['CHROME_PATH']} if os.environ.get('CHROME_PATH') else {}))
     for width,height in [(1440,1000),(390,844)]:
         page_size=10 if width<600 else 50
         page=browser.new_page(viewport={'width':width,'height':height})
-        page.goto('http://127.0.0.1:4173/#explorer-section',wait_until='networkidle')
+        page.goto(base+'/#explorer-section',wait_until='networkidle')
         expect(page.locator('.filter-bar__count')).to_have_text('Showing 5,136 records')
         page.get_by_role('button',name='Next',exact=True).click()
         expect(page.get_by_role('navigation',name='Project table pages')).to_contain_text(f'{page_size+1}–{page_size*2}')
@@ -31,10 +32,12 @@ with sync_playwright() as p:
         page.get_by_role('button',name='Clear filters',exact=True).click()
         page.locator('#explorer-section').screenshot(path=str(out/f'updated-regional-map-{width}.png'),style='.site-nav{visibility:hidden}')
         if width==1440:
+            explorer_map=page.locator('.explorer-map-shell [data-map-ready="true"][data-cluster-point]')
+            expect(explorer_map).to_have_count(1,timeout=30000)
+            cluster_x,cluster_y=map(int,(explorer_map.get_attribute('data-cluster-point') or '').split(','))
             canvas=page.locator('.explorer-map-shell canvas')
-            page.wait_for_timeout(1000)
             before=canvas.screenshot()
-            canvas.click(position={'x':306,'y':324})
+            canvas.click(position={'x':cluster_x,'y':cluster_y})
             page.wait_for_timeout(1500)
             assert canvas.screenshot()!=before, 'Cluster click did not expand the map'
         print(width,'new technologies, 11th country, page reset, full export: passed',flush=True)

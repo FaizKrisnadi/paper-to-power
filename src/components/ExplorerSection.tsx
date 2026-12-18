@@ -1,20 +1,14 @@
 import React, { useState, useMemo } from 'react';
-import type { RegistryMapProject, CountryCode, Technology, PaperToPowerLabel, ProjectStage } from '../types/domain';
+import type { RegistryMapProject } from '../types/domain';
 import { SectionHeader } from './shared/SectionHeader';
 import { FilterBar } from './FilterBar';
 import { ExplorerMap } from './ExplorerMap';
 import { ProjectDrawer } from './ProjectDrawer';
-import { downloadFilteredCsv, claimReviewCategory } from '../lib/evidence';
+import { downloadFilteredCsv } from '../lib/evidence';
+import { filterProjects, type ExplorerFilters } from '../lib/explorer';
 import { DataTable } from './DataTable';
 
-export interface ExplorerFilters {
-  country: CountryCode | 'all';
-  tech: Technology | 'all';
-  status: PaperToPowerLabel | 'all';
-  stage: ProjectStage | 'all';
-  claim: 'all' | 'reviewed' | 'provider' | 'pending';
-  query: string;
-}
+export type { ExplorerFilters };
 interface ExplorerSectionProps {
   allProjects: readonly RegistryMapProject[];
   filters: ExplorerFilters;
@@ -26,17 +20,7 @@ export function ExplorerSection({ allProjects, filters, setFilters }: ExplorerSe
 
   const query=filters.query;
   // Filter projects based on current selections
-  const filteredProjects = useMemo(() => {
-    return allProjects.filter((p) => {
-      if (query.trim() && !`${p.projectName} ${p.countryName} ${p.phaseName??''} ${p.providerSnapshot?.name??''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) return false;
-      if (filters.country !== 'all' && p.countryCode !== filters.country) return false;
-      if (filters.tech !== 'all' && p.technology !== filters.tech) return false;
-      if (filters.stage !== 'all' && p.projectStage !== filters.stage) return false;
-      if (filters.status !== 'all' && p.paperToPowerLabel !== filters.status) return false;
-      if (filters.claim !== 'all' && claimReviewCategory(p) !== filters.claim) return false;
-      return true;
-    });
-  }, [allProjects, filters, query]);
+  const filteredProjects = useMemo(() => filterProjects(allProjects, filters), [allProjects, filters]);
 
   const activeSelectedProjectId = useMemo(() => {
     if (!selectedProjectId) return null;

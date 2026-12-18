@@ -4,10 +4,10 @@ from collections import Counter
 from io import StringIO
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
-out=Path('work/stage-reconciliation/table-filters');out.mkdir(parents=True,exist_ok=True)
+out=Path(os.environ.get('BROWSER_ARTIFACTS','work/stage-reconciliation/table-filters'));out.mkdir(parents=True,exist_ok=True)
 base=os.environ.get('PREVIEW_URL','http://127.0.0.1:4173').rstrip('/')
 with sync_playwright() as p:
- browser=p.chromium.launch(headless=True,executable_path='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+ browser=p.chromium.launch(headless=True,**({'executable_path':os.environ['CHROME_PATH']} if os.environ.get('CHROME_PATH') else {}))
  for width,height in [(1440,1000),(390,844)]:
   page=browser.new_page(viewport={'width':width,'height':height});errors=[]
   page.on('pageerror',lambda e:errors.append(str(e)))

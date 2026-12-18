@@ -4,6 +4,7 @@ import type { RegistryMapProject } from '../types/domain';
 import { stageText, PROJECT_STAGE_COLORS, PROJECT_STAGE_LABELS } from '../lib/projectStages';
 import { COUNTRY_LABELS, COUNTRY_OPTIONS, TECHNOLOGY_LABELS } from '../lib/countries';
 import { capacityText, observationText, OBSERVATION_LABELS } from '../lib/evidence';
+import { paginateProjects } from '../lib/explorer';
 interface DataTableProps { projects: readonly RegistryMapProject[]; onRowClick:(id:string)=>void; selectedId:string|null; filters:ExplorerFilters; setFilters:Dispatch<SetStateAction<ExplorerFilters>> }
 export function DataTable({projects,onRowClick,selectedId,filters,setFilters}:DataTableProps) {
  const columns: {title:string;key?:'country'|'tech'|'stage'|'status'|'claim';options?:[string,string][]}[]=[
@@ -18,8 +19,8 @@ export function DataTable({projects,onRowClick,selectedId,filters,setFilters}:Da
  const [pageSize,setPageSize]=useState(()=>window.innerWidth<600?10:50);
  useEffect(()=>{const resize=()=>setPageSize(window.innerWidth<600?10:50);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[]);
  const [paging,setPaging]=useState({population:projects,page:0});
- const page=paging.population===projects?Math.min(paging.page,Math.max(0,Math.ceil(projects.length/pageSize)-1)):0;
- const visible=projects.slice(page*pageSize,(page+1)*pageSize);
+ const requestedPage=paging.population===projects?paging.page:0;
+ const {page,visible}=paginateProjects(projects,requestedPage,pageSize);
  return <div className="data-table"><table className="evidence-table"><caption className="sr-only">Selected project claims and observation evidence. Open a project for sources and review details.</caption>
   <thead><tr>{columns.map(c=><th scope="col" key={c.title}><span>{c.title}</span>{c.key&&<select className="table-column-filter" aria-label={`Table ${c.title.toLowerCase()}`} value={filters[c.key]} onChange={e=>setFilters(current=>({...current,[c.key!]:e.target.value}))}><option value="all">All</option>{c.options?.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}</th>)}</tr></thead>
   <tbody>{visible.map(p=><tr key={p.projectId} className={selectedId===p.projectId?'is-selected':''}>

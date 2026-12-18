@@ -6,9 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build:data": "uv run python -m pipeline.sync_data",
-    "fetch:grw": "uv run python3 -m pipeline.fetch_grw_release",
-    "fetch:context": "uv run python3 -m pipeline.fetch_osm_context",
-    "ingest:gem": "uv run python3 -m pipeline.ingest_gem",
+    "fetch:grw": "uv run --extra geo python3 -m pipeline.fetch_grw_release",
+    "fetch:context": "uv run --extra geo python3 -m pipeline.fetch_osm_context",
     "ingest:grw": "uv run python3 -m pipeline.ingest_grw",
     "match:firstpass": "uv run python3 -m pipeline.match_projects",
     "export:geospatial": "uv run --extra geo python3 -m pipeline.export_geospatial_layers",
@@ -20,7 +19,6 @@
     "curate:deepresearch": "uv run python3 -m pipeline.curate_deep_research_seed",
     "prepare:seed-enrichment": "uv run python3 -m pipeline.prepare_seed_enrichment",
     "apply:seed-enrichment": "uv run python3 -m pipeline.apply_seed_enrichment",
-    "promote:reviewed-seed": "uv run python3 -m pipeline.promote_reviewed_seed",
     "sync:data": "uv run python3 -m pipeline.sync_data",
     "build": "npm run build:data && tsc -b && vite build",
     "build:web": "tsc -b && vite build",
@@ -28,7 +26,8 @@
     "preview": "vite preview",
     "refresh:registry": "uv run python -m pipeline.refresh_registry",
     "validate:data": "uv run python -m pipeline.validate_release",
-    "test": "uv run --extra test --extra geo pytest",
+    "test": "uv run --extra test --extra geo pytest && npm run test:web",
+    "test:web": "node --experimental-strip-types --test src/lib/*.test.ts",
     "build:research": "uv run --extra geo python -m pipeline.build_research_outputs"
   },
   "dependencies": {
