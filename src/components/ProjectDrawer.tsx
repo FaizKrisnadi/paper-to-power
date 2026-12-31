@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RegistryMapProject } from '../types/domain';
 import { StatusBadge } from './shared/StatusBadge';
 import { Accordion } from './shared/Accordion';
@@ -6,10 +6,15 @@ import { COUNTRY_LABELS, TECHNOLOGY_LABELS } from '../lib/countries';
 import { stageText, PROJECT_STAGE_LABELS } from '../lib/projectStages';
 import { capacityText, observationText } from '../lib/evidence';
 export function ProjectDrawer({project,onClose,onSelectProject}:{project:RegistryMapProject|null;onClose:()=>void;onSelectProject?:(id:string)=>void}) {
+ const closeRef=useRef<HTMLButtonElement>(null);
+ const isOpen=Boolean(project);
  useEffect(()=>{if(!project)return;const handler=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose()};window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)},[project,onClose]);
+ // Move focus to the close button while the drawer is open and hand it back to the
+ // control that opened the drawer once it closes.
+ useEffect(()=>{if(!isOpen)return;const previous=document.activeElement as HTMLElement|null;closeRef.current?.focus();return ()=>{previous?.focus?.()}},[isOpen]);
  if(!project)return null;
- return <aside className="project-drawer" aria-labelledby="project-detail-title">
-  <div className="project-drawer__header"><button className="project-drawer__close" aria-label="Close project details" onClick={onClose}>✕</button>
+ return <aside className="project-drawer" role="dialog" aria-modal="true" aria-labelledby="project-detail-title">
+  <div className="project-drawer__header"><button ref={closeRef} className="project-drawer__close" aria-label="Close project details" onClick={onClose}>✕</button>
    <p>{COUNTRY_LABELS[project.countryCode]} · {TECHNOLOGY_LABELS[project.technology]}</p><h2 id="project-detail-title">{project.projectName}</h2><p className="drawer-reported-stage">{stageText(project)}</p>
   </div>
   <div className="project-drawer__body">
